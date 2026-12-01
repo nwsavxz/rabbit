@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src 'self' https://thumb.wikimedia.org https://upload.wikimedia.org https://wikimedia.org data:; connect-src https://en.wikipedia.org; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src 'self' https://thumb.wikimedia.org https://upload.wikimedia.org https://wikimedia.org data:; connect-src https://en.wikipedia.org https://*.supabase.co; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#fbfaf4" media="(prefers-color-scheme: light)">
@@ -315,6 +315,33 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   #sheet-body .status, #sheet-body .btn { font-family: var(--hand); }
   #sheet-read { flex: none; align-self: stretch; }
   #sheet-read[hidden] { display: none; }
+
+  /* ---------- leaderboard ---------- */
+  #board-sheet { width: 100%; max-width: 640px; max-height: 82vh; max-height: 82dvh; margin: auto auto 0; padding: 0; overflow: hidden; color: var(--fg); background: var(--bg);
+    border: 2px solid var(--fg); border-bottom: 0; border-radius: 22px 18px 0 0; }
+  #board-sheet[open] { display: flex; flex-direction: column; }
+  @media (max-height: 500px) { #board-sheet { max-height: 94vh; max-height: 94dvh; } }
+  #board-sheet::backdrop { background: rgba(0, 0, 0, .55); }
+  #board-sheet .sheet { flex: 1; }
+  @media (max-width: 479px) { #board { display: none; } }   /* phones reach it from the home screen */
+  .start-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+  .board-me { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+  .board-me:empty { display: none; }
+  .board-me p { margin: 0; }
+  .board-me strong { font-weight: 400; color: var(--accent); }
+  .link { min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--accent); text-decoration: underline; cursor: pointer; }
+  .name-form { display: flex; flex-direction: column; gap: 8px; }
+  .name-form[hidden] { display: none; }
+  .name-row { display: flex; gap: 8px; }
+  #name-input { flex: 1; min-width: 0; min-height: 44px; padding: 0 16px; font-size: 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); }
+  .name-error { margin: 0; min-height: 1.4em; color: #d0453a; }
+  .board-list { flex: 1; min-height: 60px; margin: 0; padding: 0 2px 0 0; list-style: none; overflow-y: auto; overscroll-behavior: contain; }
+  .board-list li { display: grid; grid-template-columns: 3.2ch minmax(0, 1fr) auto; align-items: baseline; gap: 12px; padding: 9px 10px; border-bottom: 1px dashed var(--line); }
+  .board-list li.me { background: var(--card); border-radius: 10px; }
+  .board-list .rank { text-align: right; color: var(--muted); }
+  .board-list .who { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .board-list .pts { font-variant-numeric: tabular-nums; }
+  .board-list li.note { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 8px; border: 0; color: var(--muted); text-align: center; }
 </style>
 </head>
 <body>
@@ -325,6 +352,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     <input id="q" type="search" placeholder="Interests" autocomplete="off" enterkeyhint="search" maxlength="300">
     <button class="btn" type="submit">Go</button>
     <button id="random" class="btn alt" type="button" aria-label="Random articles">Random</button>
+    <button id="board" class="btn alt icon" type="button" aria-label="Leaderboard" title="Leaderboard" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M7.2 4.2h9.6v4.9a4.8 4.8 0 0 1-9.6 0V4.2ZM7.1 6.2H4.3v1.6a3.2 3.2 0 0 0 3.1 3.3M16.9 6.2h2.8v1.6a3.2 3.2 0 0 1-3.1 3.3M12 14v4.2M8.3 20h7.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   </form>
 </header>
 
@@ -348,6 +376,25 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     </div>
     <div id="sheet-body"></div>
     <button id="sheet-read" class="btn" type="button">Read full article</button>
+  </div>
+</dialog>
+
+<dialog id="board-sheet" aria-labelledby="board-title">
+  <div class="sheet">
+    <div class="sheet-head">
+      <h2 id="board-title">Leaderboard</h2>
+      <button id="board-close" class="btn alt" type="button">Close</button>
+    </div>
+    <div id="board-me" class="board-me"></div>
+    <form id="name-form" class="name-form" hidden>
+      <label for="name-input">Pick a name for the leaderboard</label>
+      <div class="name-row">
+        <input id="name-input" type="text" maxlength="20" autocomplete="nickname" spellcheck="false" placeholder="2–20 letters or numbers">
+        <button class="btn" type="submit">Save</button>
+      </div>
+      <p id="name-error" class="name-error" role="alert"></p>
+    </form>
+    <ol id="board-list" class="board-list" aria-label="Top scrollers"></ol>
   </div>
 </dialog>
 
@@ -661,6 +708,7 @@ const observer = new IntersectionObserver((entries) => {
       continue;
     }
     S.active = Number(entry.target.dataset.i);
+    if (!board.counted.has(entry.target)) { board.counted.add(entry.target); addScrolls(1); }
     schedulePreload();
     if (!S.failed && S.items.length - S.active <= REFILL_AT) loadMore();
   }
@@ -863,6 +911,7 @@ function openArticle(title, preview) {
   }
   history.pushState({ title, scroll: 0, depth }, '');
   showArticle(title, preview, 0);
+  addScrolls(1);
 }
 
 async function showArticle(title, preview, scroll) {
@@ -1038,7 +1087,9 @@ function showStart() {
     el('h2', { textContent: 'What are you into?' }),
     el('p', { textContent: 'Type your interests above, separated by commas, or tap one to start.' }),
     chips,
-    el('button', { className: 'btn', type: 'button', textContent: 'Random article', onclick: startRandom })));
+    el('div', { className: 'start-actions' },
+      el('button', { className: 'btn', type: 'button', textContent: 'Random article', onclick: startRandom }),
+      el('button', { className: 'btn alt', type: 'button', textContent: 'Leaderboard', onclick: () => openBoard() }))));
   feed.scrollTop = 0;
 }
 
@@ -1111,12 +1162,199 @@ articleEl.addEventListener('click', (event) => {
 });
 
 $('back').addEventListener('click', () => history.back());
-document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !reader.hidden && !sheet.open) history.back(); });
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !reader.hidden && !sheet.open && !boardSheet.open) history.back(); });
 window.addEventListener('popstate', (event) => {
   if (sheet.open) sheet.close();
   if (event.state && event.state.title) showArticle(event.state.title, '', event.state.scroll || 0);
   else closeReader();
 });
+
+/* ---------- scroll leaderboard ---------- */
+// Fill these in from Supabase: Project Settings -> API. The anon key is public and safe to ship;
+// supabase/leaderboard.sql locks the database so it can only be used through the three functions.
+const SUPABASE_URL = '';   // e.g. 'https://abcdefgh.supabase.co'
+const SUPABASE_KEY = '';   // the project's "anon public" key
+const NAME_KEY = 'rabbit-hole-name', TOKEN_KEY = 'rabbit-hole-token', PENDING_KEY = 'rabbit-hole-pending', ASKED_KEY = 'rabbit-hole-asked';
+const FLUSH_MS = 5000;        // scrolls are sent in batches, not one request per card
+const RETRY_MS = 30000;
+const MAX_SEND = 100;         // the server refuses bigger batches
+const ASK_AFTER = 5;          // scrolls before the name prompt pops up once
+const BOARD_SIZE = 100;
+const NAME_RULE = /^[A-Za-z0-9_ .-]{2,20}$/;
+
+const boardSheet = $('board-sheet'), boardList = $('board-list'), boardMe = $('board-me');
+const nameForm = $('name-form'), nameInput = $('name-input'), nameError = $('name-error');
+
+function stored(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+function store(key, value) {
+  try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, String(value)); } catch (e) { /* storage unavailable */ }
+}
+function newToken() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+}
+
+const board = {
+  name: stored(NAME_KEY) || '',
+  token: stored(TOKEN_KEY) || '',
+  pending: Math.max(0, Number(stored(PENDING_KEY)) || 0),   // counted here, not yet on the server
+  score: null,                                              // last total the server told us
+  sending: false, timer: 0, run: 0, renaming: false,
+  counted: new WeakSet(),                                   // cards already scored in this feed
+};
+if (!board.token) { board.token = newToken(); store(TOKEN_KEY, board.token); }
+
+const online = () => Boolean(SUPABASE_URL && SUPABASE_KEY);
+const fmt = (n) => Number(n).toLocaleString();
+
+async function rpc(fn, args, keepalive) {
+  const res = await fetch(SUPABASE_URL.replace(/\/+$/, '') + '/rest/v1/rpc/' + fn, {
+    method: 'POST',
+    keepalive: Boolean(keepalive),
+    headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + SUPABASE_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify(args),
+  });
+  if (!res.ok) throw new Error(fn + ' failed (' + res.status + ')');
+  return res.json();
+}
+
+function addScrolls(n) {
+  board.pending += n;
+  store(PENDING_KEY, board.pending);
+  if (boardSheet.open) renderMe();
+  if (!board.name) { maybeAskName(); return; }
+  if (!board.timer) board.timer = setTimeout(flushScrolls, FLUSH_MS);
+}
+
+async function flushScrolls(keepalive) {
+  clearTimeout(board.timer);
+  board.timer = 0;
+  if (!online() || !board.name || board.sending || board.pending <= 0) return;
+  const amount = Math.min(board.pending, MAX_SEND);
+  let wait = FLUSH_MS;
+  board.sending = true;
+  try {
+    board.score = await rpc('add_scroll', { p_name: board.name, p_token: board.token, p_amount: amount }, keepalive === true);
+    board.pending -= amount;
+    store(PENDING_KEY, board.pending);
+  } catch (e) {
+    wait = RETRY_MS;           // kept, and tried again later
+  }
+  board.sending = false;
+  if (boardSheet.open) renderMe();
+  if (board.pending > 0 && !board.timer) board.timer = setTimeout(flushScrolls, wait);
+}
+
+function maybeAskName() {
+  if (!online() || board.name || stored(ASKED_KEY) || board.pending < ASK_AFTER) return;
+  if (!reader.hidden || sheet.open || boardSheet.open) return;   // never on top of reading
+  store(ASKED_KEY, 1);
+  openBoard();
+}
+
+function renderMe() {
+  const asking = online() && (!board.name || board.renaming);
+  nameForm.hidden = !asking;
+  if (!online()) {
+    boardMe.replaceChildren(el('p', { className: 'status', textContent: 'The leaderboard isn’t connected yet. Your ' + fmt(board.pending) + ' scrolls are being counted on this device.' }));
+    return;
+  }
+  if (!board.name) {
+    boardMe.replaceChildren(el('p', { textContent: 'You have ' + fmt(board.pending) + ' scrolls so far.' }));
+    return;
+  }
+  const total = (board.score || 0) + board.pending;
+  const change = el('button', { className: 'link', type: 'button', textContent: board.renaming ? 'Keep this name' : 'Change name' });
+  change.addEventListener('click', () => {
+    board.renaming = !board.renaming;
+    nameError.textContent = '';
+    renderMe();
+    if (board.renaming) { nameInput.value = ''; nameInput.focus(); }
+  });
+  boardMe.replaceChildren(el('p', {}, 'Playing as ', el('strong', { textContent: board.name }), ' · ' + fmt(total) + ' scrolls'), change);
+}
+
+function renderList(rows) {
+  if (!rows.length) {
+    boardList.replaceChildren(el('li', { className: 'note', textContent: 'No scores yet. Start scrolling!' }));
+    return;
+  }
+  const mine = board.name.toLowerCase();
+  boardList.replaceChildren(...rows.map((row, k) => {
+    const me = mine && row.username.toLowerCase() === mine;
+    if (me) board.score = row.score;
+    const li = el('li', { className: me ? 'me' : '' },
+      el('span', { className: 'rank', textContent: k + 1 + '.' }),
+      el('span', { className: 'who', textContent: row.username + (me ? ' (you)' : '') }),
+      el('span', { className: 'pts', textContent: fmt(row.score) }));
+    return li;
+  }));
+  renderMe();
+}
+
+async function loadBoard() {
+  const run = ++board.run;
+  if (!online()) {
+    boardList.replaceChildren(el('li', { className: 'note', textContent: 'Add your Supabase details to index.html to switch it on.' }));
+    return;
+  }
+  boardList.replaceChildren(el('li', { className: 'note' }, el('div', { className: 'spinner', role: 'status', ariaLabel: 'Loading' })));
+  try {
+    const rows = await rpc('get_leaderboard', { p_limit: BOARD_SIZE });
+    if (run === board.run) renderList(rows);
+  } catch (e) {
+    if (run !== board.run) return;
+    const retry = el('button', { className: 'btn', type: 'button', textContent: 'Try again' });
+    retry.addEventListener('click', loadBoard);
+    boardList.replaceChildren(el('li', { className: 'note' }, el('span', { textContent: 'Couldn’t load the leaderboard.' }), retry));
+  }
+}
+
+async function openBoard() {
+  board.renaming = false;
+  nameError.textContent = '';
+  renderMe();
+  if (!boardSheet.open) boardSheet.showModal();
+  if (!nameForm.hidden) nameInput.focus();
+  if (board.name) await flushScrolls();       // so your own row is up to date
+  loadBoard();
+}
+
+nameForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const name = nameInput.value.trim().replace(/\s+/g, ' ');
+  if (!NAME_RULE.test(name)) { nameError.textContent = 'Use 2–20 letters, numbers, spaces, dots, dashes or underscores.'; return; }
+  const save = nameForm.querySelector('button');
+  save.disabled = true;
+  nameError.textContent = '';
+  try {
+    if (!await rpc('claim_name', { p_name: name, p_token: board.token })) {
+      nameError.textContent = 'That name is taken. Try another.';
+      return;
+    }
+    if (name.toLowerCase() !== board.name.toLowerCase()) board.score = null;   // a new name starts at 0
+    board.name = name;
+    board.renaming = false;
+    store(NAME_KEY, name);
+    renderMe();
+    await flushScrolls();
+    loadBoard();
+  } catch (e) {
+    nameError.textContent = 'Couldn’t reach the leaderboard. Try again.';
+  } finally {
+    save.disabled = false;
+  }
+});
+
+$('board').addEventListener('click', openBoard);
+$('board-close').addEventListener('click', () => boardSheet.close());
+boardSheet.addEventListener('click', (event) => { if (event.target === boardSheet) boardSheet.close(); });   // a tap outside
+boardSheet.addEventListener('close', () => { board.run++; });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushScrolls(true); });
+if (board.name && board.pending > 0) board.timer = setTimeout(flushScrolls, FLUSH_MS);
 
 /* ---------- start ---------- */
 (function init() {
