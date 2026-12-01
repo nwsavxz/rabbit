@@ -1,5 +1,6 @@
--- Rabbit Hole quiz: pay 10 scrolls to play, win 50 for 3 out of 3.
--- Run this once in Supabase (SQL Editor -> New query -> paste -> Run), after leaderboard.sql.
+-- Rabbit Hole quiz: pay 10 scrolls to play, win 10 per right answer, plus a bonus 5 for 3 out of 3.
+-- Run this in Supabase (SQL Editor -> New query -> paste -> Run), after leaderboard.sql.
+-- It is safe to run again after changes: it only replaces the functions and keeps all data.
 --
 -- Each paid quiz gets a row here, and the prize can only be paid once per row,
 -- so a quiz can't be claimed twice or without paying first.
@@ -49,7 +50,7 @@ end;
 $$;
 
 
--- Close a quiz and pay 50 scrolls if all 3 answers were right. Returns the new total.
+-- Close a quiz and pay 10 scrolls per right answer, plus 5 more if all 3 were right. Returns the new total.
 -- A quiz has to be finished within 30 minutes of starting, and only once.
 create or replace function public.finish_quiz(p_name text, p_token uuid, p_quiz uuid, p_correct integer)
 returns integer
@@ -80,8 +81,11 @@ begin
     raise exception 'quiz not found or already finished';
   end if;
 
-  if p_correct = 3 then
-    update scroll_scores set score = score + 50, updated_at = now() where username = v_user;
+  if p_correct > 0 then
+    update scroll_scores
+       set score = score + p_correct * 10 + case when p_correct = 3 then 5 else 0 end,
+           updated_at = now()
+     where username = v_user;
   end if;
 
   select score into v_score from scroll_scores where username = v_user;

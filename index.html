@@ -1393,9 +1393,11 @@ boardSheet.addEventListener('close', () => { board.run++; });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushScrolls(true); });
 if (board.name && board.pending > 0) board.timer = setTimeout(flushScrolls, FLUSH_MS);
 
-/* ---------- quiz: pay 10 scrolls, win 50 for three right answers ---------- */
-// The money side lives in supabase/quiz.sql (start_quiz takes the fee, finish_quiz pays the prize once).
-const QUIZ_COST = 10, QUIZ_PRIZE = 50, QUIZ_NEEDS = 5, QUIZ_QUESTIONS = 3;
+/* ---------- quiz: pay 10 scrolls, win 10 per right answer and 5 more for all three ---------- */
+// The money side lives in supabase/quiz.sql (start_quiz takes the fee, finish_quiz pays out once).
+// Keep these in step with that file.
+const QUIZ_COST = 10, QUIZ_PER_RIGHT = 10, QUIZ_BONUS = 5, QUIZ_NEEDS = 5, QUIZ_QUESTIONS = 3;
+const quizWinnings = (correct) => correct * QUIZ_PER_RIGHT + (correct === QUIZ_QUESTIONS ? QUIZ_BONUS : 0);
 const READ_KEY = 'rabbit-hole-read';
 const quizSheet = $('quiz-sheet'), quizBody = $('quiz-body'), quizClose = $('quiz-close');
 
@@ -1428,7 +1430,7 @@ function offerQuiz() {
   current.after(el('section', { className: 'card message', id: 'quiz-card' },
     el('h2', { textContent: 'Quiz time!' }),
     el('p', { textContent: 'You’ve read ' + QUIZ_NEEDS + ' articles. Answer ' + QUIZ_QUESTIONS + ' questions about them: it costs ' +
-      QUIZ_COST + ' scrolls to play, and getting all ' + QUIZ_QUESTIONS + ' right wins ' + QUIZ_PRIZE + '.' }),
+      QUIZ_COST + ' scrolls to play, each right answer wins ' + QUIZ_PER_RIGHT + ', and all ' + QUIZ_QUESTIONS + ' right adds a bonus ' + QUIZ_BONUS + '.' }),
     play));
 }
 
@@ -1439,57 +1441,150 @@ function removeQuizOffers() {
 }
 
 /* ---------- writing questions: fill-in-the-blank sentences from the articles ---------- */
-const STOP_WORDS = new Set(('The A An In On At It Its He She They We This That These Those His Her Their There Here When While After Before ' +
-  'During Although However Some Many Most Other As By For From With Of And But Or If Since Until Because According Also Both Each Such ' +
-  'One Two Three First Later Today Under Over Between Among Following Despite Several Unlike Like Following Throughout Within Without').split(' '));
-const CALENDAR = /^(January|February|March|April|May|June|July|August|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/;
-const NAME_RE = /[A-Z][\p{L}'’-]+(?:\s+(?:(?:of|de|the|von|van|da|del|la|le|du)\s+)?[A-Z][\p{L}'’-]+)*/gu;
+// A blank is a year or a name the article links to. Wikipedia's short description of each linked page
+// ("Country in South Asia", "River in North Korea") says what kind of thing it is, and the wrong answers
+// are always the same kind: countries with countries, people with people, years with years.
 const YEAR_RE = /\b(?:1[0-9]{3}|20[0-9]{2})\b/g;
 const ABBREVS = 'St|Mt|Ft|Dr|Mr|Mrs|Ms|Jr|Sr|No|vs|ca|c|Gen|Col|Lt|Sgt|Capt|Prof|Rev|Inc|Co|Ltd|Bros|Ave|Rd|approx|e\\.g|i\\.e|U\\.S|U\\.K';
-const SENTENCE_END = new RegExp('(?<!\\b(?:' + ABBREVS + ')\\.)(?<=[.!?])\\s+(?=[A-Z"“])');   // "Mt. St. Helens" is not three sentences
-const ABBREV_END = new RegExp('\\b(?:' + ABBREVS + ')\\.$');
-const ADJECTIVE = /(?:ian|ean|can|ese|ish|ic)$/;   // "Austrian", "Volcanogenic": not the same kind of thing as a place or person
+// "Mt. St. Helens" and "Robert H. Goddard" are not several sentences
+const SENTENCE_END = new RegExp('(?<!\\b(?:' + ABBREVS + '|[A-Z])\\.)(?<=[.!?])\\s+(?=[A-Z"“])');
+const ABBREV_END = new RegExp('\\b(?:' + ABBREVS + '|[A-Z])\\.$');
+const LINKS_PER_ARTICLE = 200;
+const MAX_YEAR_QUESTIONS = 1;   // years always make sense, but a quiz of only dates is dull
+// A description's kind comes from its main noun: the last of these words before "of", "in", "(" and the like.
+// "Lake in Bavaria, a state of Germany" is a lake, "United States Navy admiral" is a person,
+// "Capital and largest city of North Korea" is a city. No main noun found means no question about it.
+// 'idea' marks general concepts ("Music genre", "Scale of earthquake strength"): never used as answers.
+const KINDS = [
+  ['idea', /\b(?:type|kind|form|genre|style|technique|method|strategy|tactic|term|concept|theory|scale|unit|measure|practice|system|discipline|ideology|doctrine|process|phenomenon|grouping|list|title|rank|position|office|occupation|profession|spaceflight)s?\b/gi],
+  ['person', /\b(?:person|politician|statesman|stateswoman|leader|president|prime minister|king|queen|emperor|empress|prince|princess|consort|nobleman|noblewoman|actor|actress|singer|rapper|musician|trumpeter|saxophonist|pianist|guitarist|drummer|bassist|clarinetist|bandleader|composer|songwriter|lyricist|writer|author|poet|novelist|playwright|painter|artist|sculptor|photographer|scientist|physicist|chemist|biologist|mathematician|astronomer|philosopher|economist|historian|professor|academic|scholar|researcher|engineer|inventor|explorer|admiral|marshal|soldier|player|athlete|footballer|cricketer|boxer|wrestler|coach|gamer|founder|businessman|businesswoman|entrepreneur|executive|journalist|broadcaster|director|producer|filmmaker|saint|pope|bishop|priest|prophet|monk|nun|theologian|activist|revolutionary|lawyer|judge|diplomat|official|officer|astronaut|cosmonaut|aviator|architect|chef|comedian|dancer|youtuber|personality|dictator|ruler|monarch|sultan|caliph|pharaoh|warlord|chancellor|minister|senator|politician|governor|mayor|commander|general|consul|orator)\b/gi],
+  ['deity', /\b(?:deity|god|goddess|demigod)\b/gi],
+  ['work', /\b(?:film|movie|album|single|song|novel|book|poem|opera|painting|sculpture|television series|TV series|sitcom|video game|magazine|comic|manga|anime|musical|ballet|symphony|play)\b/gi],
+  ['conflict', /\b(?:war|battle|conflict|siege|invasion|offensive|campaign|revolution|uprising|rebellion|revolt|insurgency|coup|airstrike|bombing|attack|massacre|genocide|purge|operation)\b/gi],
+  ['agreement', /\b(?:treaty|agreement|accords?|convention|pact|declaration|resolution|act)\b/gi],
+  ['disaster', /\b(?:earthquake|tsunami|famine|pandemic|epidemic|disaster|eruption|hurricane|cyclone|typhoon|flood|fire|accident|crash|explosion|meltdown)\b/gi],
+  ['contest', /\b(?:election|referendum|olympics|olympic games|championship|tournament|world cup|competition|contest|games|season)\b/gi],
+  ['polity', /\b(?:empire|kingdom|caliphate|sultanate|khanate|confederation|confederacy|polity|republic|principality|duchy)\b/gi],
+  ['country', /\b(?:country|sovereign state)\b/gi],
+  ['settlement', /\b(?:city|town|village|capital|municipality|commune|metropolis|borough|suburb|neighbou?rhood|hamlet|settlement)\b/gi],
+  ['region', /\b(?:state|province|region|county|prefecture|district|territory|governorate|oblast|canton|peninsula|island|archipelago|continent)\b/gi],
+  ['water', /\b(?:river|lake|sea|ocean|bay|gulf|strait|lagoon|waterfall|creek|canal|reservoir)\b/gi],
+  ['landform', /\b(?:mountain|volcano|peak|mountain range|hill|valley|desert|glacier|plateau|canyon|cave|forest|crater)\b/gi],
+  ['building', /\b(?:building|residence|palace|castle|fortress|fort|tower|bridge|stadium|arena|amphitheatre|amphitheater|museum|gallery|library|hall|hall of fame|theatre|theater|cinema|church|basilica|cathedral|temple|mosque|shrine|monastery|hotel|restaurant|nightclub|venue|airport|station|hospital|medical center|prison|park|square|street|road|avenue|monument|memorial|statue|dam)\b/gi],
+  ['education', /\b(?:university|college|school|academy|conservatory|institute of technology)\b/gi],
+  ['ethnic', /\b(?:ethnic group|people|tribe)\b/gi],
+  ['award', /\b(?:award|prize|medal|trophy|honour|honor|decoration)\b/gi],
+  ['team', /\b(?:team|club|football club|soccer club|franchise)\b/gi],
+  ['league', /\b(?:league|division|conference)\b/gi],
+  ['band', /\b(?:band|musical group|big band|orchestra|ensemble|duo|trio|quartet|quintet|choir)\b/gi],
+  ['dynasty', /\b(?:dynasty|royal house|clan)\b/gi],
+  ['organisation', /\b(?:organi[sz]ation|company|corporation|manufacturer|agency|party|institute|army|navy|air force|military|fleet|legion|regiment|battalion|brigade|corps|guard|ministry|department|council|committee|alliance|coalition|bank|airline|government|administration|movement|conglomerate|publisher|record label|foundation|charity|federation|union|assembly|parliament|command|bureau|service)\b/gi],
+  ['spacecraft', /\b(?:spacecraft|space probe|probe|orbiter|lander|rover|space station|module|space telescope|telescope|observatory|satellite|mission)\b/gi],
+  ['machine', /\b(?:missile|rifle|gun|tank|aircraft|airliner|fighter|helicopter|ship|submarine|warship|weapon|bomb|reactor|rocket|locomotive|vehicle|automobile|car|computer|engine)\b/gi],
+  ['species', /\b(?:species|genus|plant|animal|bird|fish|mammal|insect|reptile|amphibian|tree|flower|fungus)\b/gi],
+  ['substance', /\b(?:mineral|chemical|element|compound|drug|medication|alloy|metal|gas|acid)\b/gi],
+  ['language', /\b(?:language|dialect)\b/gi],
+  ['religion', /\b(?:religion|faith|denomination)\b/gi],
+];
+const LIFESPAN = /\((?:born|died|c\.|fl\.|r\.)\s/i;   // "(born 1980)", "(c. 570–632)": plain date ranges also fit empires and ships
+const DESCRIPTION_HEAD = /\s(?:of|in|on|at|from|for|by|near|between|during|since|with|who|which|that|founded|located|based|known|established|used)\s|[,(;:—]/i;
 
-function articleSentences(html) {
-  const doc = new DOMParser().parseFromString(html, 'text/html');   // inert: nothing runs or loads
-  pruneSections(doc.body);
-  doc.body.querySelectorAll(SKIPPED + ',sup,table,figure,style,.thumb,.infobox').forEach((n) => n.remove());
-  const sentences = [];
-  for (const p of doc.body.querySelectorAll('p')) {
-    const text = p.textContent.replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
-    if (text.length < 40) continue;
-    for (const s of text.split(SENTENCE_END)) {
-      const t = s.trim();
-      if (t.length >= 50 && t.length <= 220 && /[.!?]$/.test(t) && !/[()[\]{}=|]/.test(t) && !ABBREV_END.test(t)) sentences.push(t);
+function kindOf(description) {
+  const head = description.split(DESCRIPTION_HEAD)[0];
+  let best = null, end = -1;
+  for (const [kind, re] of KINDS) {
+    for (const m of head.matchAll(re)) {
+      if (m.index + m[0].length > end) { best = kind; end = m.index + m[0].length; }
     }
-    if (sentences.length >= 80) break;
   }
-  return sentences;
+  if (!best && LIFESPAN.test(description)) best = 'person';   // dates alone only count when nothing else says what it is
+  return best === 'idea' ? null : best;
 }
 
-function blanks(sentence) {
-  const out = [];
-  for (const m of sentence.matchAll(YEAR_RE)) out.push({ type: 'year', text: m[0], index: m.index });
-  for (const m of sentence.matchAll(NAME_RE)) {
-    if (m.index === 0) continue;                         // the capital could just be the sentence start
-    const text = m[0].replace(/['’]s$/, '');
-    if (/['’]s\s/.test(text)) continue;                  // "Japan's Mount Unzen" is two things
-    if (!text.includes(' ') && (STOP_WORDS.has(text) || CALENDAR.test(text) || text.length < 4)) continue;
-    if (STOP_WORDS.has(text.split(' ')[0])) continue;
-    out.push({ type: !text.includes(' ') && ADJECTIVE.test(text) ? 'adj' : 'name', text, index: m.index });
+function readArticle(page) {
+  const doc = new DOMParser().parseFromString(page.html, 'text/html');   // inert: nothing runs or loads
+  pruneSections(doc.body);
+  doc.body.querySelectorAll(SKIPPED + ',sup,table,figure,style,.thumb,.infobox').forEach((n) => n.remove());
+  const sentences = [], targets = new Set();
+  for (const p of doc.body.querySelectorAll('p')) {
+    const links = [];
+    for (const a of p.querySelectorAll('a[href^="/wiki/"]')) {
+      if (a.classList.contains('new')) continue;                       // a page that doesn't exist
+      const target = safeDecode(a.getAttribute('href').slice(6).split('#')[0]).replace(/_/g, ' ');
+      const text = a.textContent.replace(/\s+/g, ' ').trim();
+      // only names written with a capital: "a crooner" is an idea, "Miles Davis" is a name
+      if (!target || NON_ARTICLE.test(target) || !/^\p{Lu}/u.test(text) || text.length < 3) continue;
+      if (targets.size < LINKS_PER_ARTICLE) targets.add(target);
+      links.push({ text, target });
+    }
+    const text = p.textContent.replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
+    if (text.length < 40 || sentences.length >= 80) continue;
+    for (const s of text.split(SENTENCE_END)) {
+      const t = s.trim();
+      if (t.length >= 50 && t.length <= 220 && /[.!?]$/.test(t) && !/[()[\]{}=|]/.test(t) && !ABBREV_END.test(t)) {
+        sentences.push({ text: t, links: links.filter((l) => t.includes(l.text) && targets.has(l.target)) });
+      }
+    }
   }
+  return { title: page.title, sentences, targets };
+}
+
+/* Looks up the short description of every linked page, 50 at a time. */
+async function describe(titles) {
+  const kinds = new Map();   // linked title -> { kind, name }
+  const list = [...titles], batches = [];
+  for (let i = 0; i < list.length; i += 50) batches.push(list.slice(i, i + 50));
+  await Promise.all(batches.map(async (batch) => {
+    try {
+      const data = await getJSON(apiUrl({ action: 'query', prop: 'description', redirects: '1', titles: batch.join('|') }));
+      const q = data.query || {};
+      const normal = new Map((q.normalized || []).map((n) => [n.from, n.to]));
+      const moved = new Map((q.redirects || []).map((r) => [r.from, r.to]));
+      const pages = new Map((q.pages || []).filter((p) => !p.missing).map((p) => [p.title, p]));
+      for (const t of batch) {
+        const n = normal.get(t) || t;
+        const page = pages.get(moved.get(n) || n);
+        const kind = page && page.description ? kindOf(page.description) : null;
+        if (kind) kinds.set(t, { kind, name: page.title.replace(/\s*\([^)]*\)$/, '') });
+      }
+    } catch (e) { /* that batch just goes undescribed */ }
+  }));
+  return kinds;
+}
+
+function blanks(sentence, kinds) {
+  const out = [];
+  for (const link of sentence.links) {
+    const info = kinds.get(link.target);
+    if (!info) continue;
+    // only when the sentence uses the page's own name: "North Korean" (an adjective) can't sit beside "Syria"
+    if (link.text.toLowerCase() !== info.name.toLowerCase().replace(/^the /, '')) continue;
+    // the whole word only: "North Korea" inside "North Korean" would leave a stray "n" after the blank
+    const at = [...sentence.text.matchAll(new RegExp(link.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'))]
+      .find((m) => !/[\p{L}\p{N}]/u.test(sentence.text[m.index + link.text.length] || ''));
+    if (at && at.index > 0) out.push({ kind: info.kind, text: link.text, index: at.index });
+  }
+  for (const m of yearsIn(sentence.text)) out.push({ kind: 'year', text: m[0], index: m.index });
   return out;
 }
 
+// "in 1955" and "On October 9, 2006" are years; "below 1050 km" and "for 1000 pounds" are not.
+const BEFORE_YEAR = /(?:\b(?:in|since|until|till|by|from|to|of|on|during|around|circa|c\.|after|before|between|and|or|year|late|early|mid|spring|summer|autumn|fall|winter|January|February|March|April|May|June|July|August|September|October|November|December)|\d,)\s*$/i;
+const AFTER_YEAR = /^(?:[.,;:!?'’"”–-]|\s*$|\s+(?:and|to|when|while|as|after|before|until|the|in|on|at|by|with|for|of|but|that|which|where|BC|BCE|AD|CE)\b)/;
+function yearsIn(text) {
+  return [...text.matchAll(YEAR_RE)].filter((m) => BEFORE_YEAR.test(text.slice(0, m.index)) && AFTER_YEAR.test(text.slice(m.index + 4)));
+}
+
 function pickDistractors(blank, pools, sentence) {
-  const answer = blank.text.toLowerCase();
+  const answer = blank.text.toLowerCase(), said = sentence.toLowerCase();
   const fits = (t) => {
     const low = t.toLowerCase();
-    return low !== answer && !answer.includes(low) && !low.includes(answer) && !sentence.toLowerCase().includes(low);
+    return low !== answer && !answer.includes(low) && !low.includes(answer) && !said.includes(low);
   };
-  if (blank.type === 'year') {
+  if (blank.kind === 'year') {
     const year = Number(blank.text), now = new Date().getFullYear();
-    const picks = shuffle([...pools.year].filter(fits)).sort((a, b) => Math.abs(a - year) - Math.abs(b - year)).slice(0, 8);
+    const picks = shuffle([...pools.year].filter((y) => fits(y) && Math.abs(y - year) <= 40))   // 1648 is no decoy for 1933
+      .sort((a, b) => Math.abs(a - year) - Math.abs(b - year)).slice(0, 8);
     const chosen = shuffle(picks).slice(0, 3);
     for (let tries = 0; chosen.length < 3 && tries < 50; tries++) {   // made-up years near the real one
       const fake = String(year + (Math.random() < 0.5 ? -1 : 1) * (2 + Math.floor(Math.random() * 40)));
@@ -1497,8 +1592,11 @@ function pickDistractors(blank, pools, sentence) {
     }
     return chosen;
   }
-  const words = blank.text.split(' ').length;
-  const near = shuffle([...pools[blank.type]].filter(fits)).sort((a, b) => Math.abs(a.split(' ').length - words) - Math.abs(b.split(' ').length - words));
+  // the closer a choice looks to the answer, the better: same number of words, a comma ("Alton, Illinois") or a number when it has one
+  const shape = (t) => [t.split(' ').length, t.includes(','), /\d/.test(t)];
+  const want = shape(blank.text);
+  const unlike = (t) => { const s = shape(t); return Math.abs(s[0] - want[0]) + (s[1] !== want[1] ? 2 : 0) + (s[2] !== want[2] ? 3 : 0); };
+  const near = shuffle([...(pools[blank.kind] || [])].filter(fits)).sort((a, b) => unlike(a) - unlike(b));
   const chosen = [];
   for (const t of near) {
     if (chosen.length === 3) break;
@@ -1507,19 +1605,23 @@ function pickDistractors(blank, pools, sentence) {
   return chosen;
 }
 
-function makeQuestion(article, pools, used) {
+function makeQuestion(article, ctx) {
   const title = article.title.toLowerCase();
   for (const sentence of shuffle(article.sentences.slice(0, 40))) {
-    if (used.has(sentence)) continue;
-    for (const blank of shuffle(blanks(sentence))) {
+    if (ctx.used.has(sentence.text)) continue;
+    const options = blanks(sentence, ctx.kinds);
+    const names = shuffle(options.filter((b) => b.kind !== 'year'));
+    const years = ctx.years < ctx.maxYears ? shuffle(options.filter((b) => b.kind === 'year')) : [];
+    for (const blank of [...names, ...years]) {                          // names first: they make better questions
       const low = blank.text.toLowerCase();
       if (title.includes(low) || low.includes(title)) continue;          // the title is shown, so no free answers
-      if (sentence.split(blank.text).length > 2) continue;               // answer must appear only once
-      const wrong = pickDistractors(blank, pools, sentence);
+      if (sentence.text.split(blank.text).length > 2) continue;          // answer must appear only once
+      const wrong = pickDistractors(blank, ctx.pools, sentence.text);
       if (wrong.length < 3) continue;
-      used.add(sentence);
-      return { title: article.title, before: sentence.slice(0, blank.index), after: sentence.slice(blank.index + blank.text.length),
-        answer: blank.text, choices: shuffle([blank.text, ...wrong]) };
+      ctx.used.add(sentence.text);
+      if (blank.kind === 'year') ctx.years++;
+      return { title: article.title, kind: blank.kind, before: sentence.text.slice(0, blank.index),
+        after: sentence.text.slice(blank.index + blank.text.length), answer: blank.text, choices: shuffle([blank.text, ...wrong]) };
     }
   }
   return null;
@@ -1527,17 +1629,21 @@ function makeQuestion(article, pools, used) {
 
 async function buildQuiz(titles) {
   const loaded = await Promise.allSettled(titles.map((t) => getArticle(t)));
-  const articles = loaded.filter((r) => r.status === 'fulfilled')
-    .map((r) => ({ title: r.value.title, sentences: articleSentences(r.value.html) }))
-    .filter((a) => a.sentences.length);
-  const pools = { year: new Set(), name: new Set(), adj: new Set() };
-  for (const a of articles) for (const s of a.sentences) for (const b of blanks(s)) pools[b.type].add(b.text);
-  const questions = [], used = new Set();
-  for (let pass = 0; pass < 3 && questions.length < QUIZ_QUESTIONS; pass++) {   // a different article for each question when possible
+  const articles = loaded.filter((r) => r.status === 'fulfilled').map((r) => readArticle(r.value)).filter((a) => a.sentences.length);
+  const kinds = await describe(new Set(articles.flatMap((a) => [...a.targets])));
+  const pools = { year: new Set() };
+  for (const { kind, name } of kinds.values()) (pools[kind] = pools[kind] || new Set()).add(name);
+  for (const a of articles) for (const s of a.sentences) for (const m of yearsIn(s.text)) pools.year.add(m[0]);
+  const ctx = { kinds, pools, used: new Set(), years: 0, maxYears: MAX_YEAR_QUESTIONS };
+  const questions = [];
+  // first a different article for each question, then repeats, and only then more than one year question
+  // (short articles may have little else to ask about)
+  for (let pass = 0; pass < 5 && questions.length < QUIZ_QUESTIONS; pass++) {
+    if (pass >= 2) ctx.maxYears = QUIZ_QUESTIONS;
     for (const a of shuffle(articles)) {
       if (questions.length === QUIZ_QUESTIONS) break;
       if (pass === 0 && questions.some((q) => q.title === a.title)) continue;
-      const q = makeQuestion(a, pools, used);
+      const q = makeQuestion(a, ctx);
       if (q) questions.push(q);
     }
   }
@@ -1566,8 +1672,9 @@ function renderQuizIntro(error) {
   } else {
     parts.push(el('p', { textContent: QUIZ_QUESTIONS + ' questions about the articles you’ve just read:' }),
       el('ul', {}, ...readTitles.slice(-QUIZ_NEEDS).map((t) => el('li', { textContent: t }))),
-      el('p', {}, 'It costs ', el('strong', { textContent: QUIZ_COST + ' scrolls' }), ' to play. Get all ' + QUIZ_QUESTIONS +
-        ' right to win ', el('strong', { textContent: QUIZ_PRIZE + ' scrolls' }), '.'));
+      el('p', {}, 'It costs ', el('strong', { textContent: QUIZ_COST + ' scrolls' }), ' to play. Each right answer wins ',
+        el('strong', { textContent: QUIZ_PER_RIGHT + ' scrolls' }), ', and getting all ' + QUIZ_QUESTIONS + ' right adds a bonus ',
+        el('strong', { textContent: String(QUIZ_BONUS) }), ' (' + quizWinnings(QUIZ_QUESTIONS) + ' in total).'));
     if (!online()) parts.push(el('p', { className: 'quiz-muted', textContent: 'The leaderboard isn’t connected, so the quiz can’t be played yet.' }));
     else if (!board.name) {
       parts.push(el('p', { className: 'quiz-muted', textContent: 'Pick a leaderboard name first, so your scrolls can be paid in and out.' }),
@@ -1674,10 +1781,11 @@ async function finishQuiz() {
   }
   if (run !== quiz.run) return;
   setPlaying(false);
-  const won = quiz.correct === QUIZ_QUESTIONS;
+  const won = quizWinnings(quiz.correct);
   quizBody.replaceChildren(
     el('p', { className: 'quiz-big', textContent: quiz.correct + ' / ' + QUIZ_QUESTIONS }),
-    el('p', { textContent: won ? 'All three right! You win ' + QUIZ_PRIZE + ' scrolls.' : 'No prize this time: you need all ' + QUIZ_QUESTIONS + ' right.' }),
+    el('p', { textContent: quiz.correct === QUIZ_QUESTIONS ? 'All three right! You win ' + won + ' scrolls, bonus included.'
+      : won ? 'You win ' + won + ' scrolls.' : 'No scrolls this time. Better luck next quiz!' }),
     el('p', { className: 'quiz-muted', textContent: 'You now have ' + fmt(board.score + board.pending) + ' scrolls. Read ' + QUIZ_NEEDS + ' more articles to play again.' }),
     quizButton('Back to scrolling', () => quizSheet.close()));
 }
@@ -1686,7 +1794,7 @@ function quitQuiz() {
   if (!window.confirm('Quit the quiz? You won’t get your ' + QUIZ_COST + ' scrolls back.')) return;
   quiz.run++;
   setPlaying(false);
-  rpc('finish_quiz', { p_name: board.name, p_token: board.token, p_quiz: quiz.id, p_correct: Math.min(quiz.correct, QUIZ_QUESTIONS - 1) })
+  rpc('finish_quiz', { p_name: board.name, p_token: board.token, p_quiz: quiz.id, p_correct: 0 })   // quitting forfeits
     .then((score) => { board.score = score; }, () => { /* the unfinished quiz simply expires */ });
   quizSheet.close();
 }
@@ -1694,7 +1802,7 @@ function quitQuiz() {
 quizClose.addEventListener('click', () => { if (quiz.playing) quitQuiz(); else quizSheet.close(); });
 quizSheet.addEventListener('cancel', (event) => { if (quiz.playing) { event.preventDefault(); quitQuiz(); } });
 quizSheet.addEventListener('click', (event) => { if (event.target === quizSheet && !quiz.playing) quizSheet.close(); });
-quizSheet.addEventListener('close', () => { quiz.run++; });
+quizSheet.addEventListener('close', () => { if (!quizSheet.open) quiz.run++; });   // the event lands late: ignore it if reopened since
 
 /* ---------- start ---------- */
 (function init() {
