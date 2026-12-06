@@ -1300,15 +1300,32 @@ async function flushScrolls(keepalive) {
     if (Date.now() - side.last > 10000) refreshSide();   // your row on the desktop board keeps up, without asking every 5 seconds
   } catch (e) {
     wait = RETRY_MS;           // kept, and tried again later
+    if (NAME_GONE.test(e.message)) { board.sending = false; forgetName(); return; }
   }
   board.sending = false;
   scoreChanged();
   if (board.pending > 0 && !board.timer) board.timer = setTimeout(flushScrolls, wait);
 }
 
+/* The server no longer has this browser's name (say the leaderboard was reset): forget it and ask again,
+   keeping the unsent scrolls, instead of retrying a name that will never be accepted. */
+const NAME_GONE = /name not claimed by this token/;
+function forgetName() {
+  clearTimeout(board.timer);
+  board.timer = 0;
+  board.name = '';
+  board.score = null;
+  board.renaming = false;
+  store(NAME_KEY, null);
+  store(ASKED_KEY, null);      // so the name prompt shows again
+  scoreChanged();
+  refreshSide();
+  maybeAskName();
+}
+
 function maybeAskName() {
   if (!online() || board.name || stored(ASKED_KEY) || board.pending < ASK_AFTER) return;
-  if (!reader.hidden || sheet.open || boardSheet.open) return;   // never on top of reading
+  if (!reader.hidden || sheet.open || boardSheet.open || quizSheet.open) return;   // never on top of reading
   store(ASKED_KEY, 1);
   openBoard();
 }
@@ -1799,8 +1816,10 @@ async function startQuiz() {
     renderSideMe();
   } catch (e) {
     if (run !== quiz.run) return;
+    if (NAME_GONE.test(e.message)) forgetName();   // the intro then asks for a name
     renderQuizIntro(/not enough scrolls/.test(e.message)
       ? 'You need at least ' + QUIZ_COST + ' scrolls to play. Keep scrolling!'
+      : NAME_GONE.test(e.message) ? 'Your leaderboard name has been reset. Pick a name to play. You haven’t been charged.'
       : 'Couldn’t start the quiz. You haven’t been charged. Try again.');
     return;
   }
