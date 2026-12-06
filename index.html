@@ -342,6 +342,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   .quiz-body > .btn:disabled { opacity: .45; cursor: not-allowed; }
   .quiz-body .spinner { align-self: center; margin: 18px 0; }
   @media (max-width: 479px) { #board { display: none; } }   /* phones reach it from the home screen */
+
+  /* wide desktop windows: the leaderboard sits beside the feed all the time */
+  #board-side { display: none; }
+  @media (min-width: 1240px) {
+    #board { display: none; }
+    #board-side { position: fixed; z-index: 2; top: 92px; right: 24px; width: 290px; max-height: calc(100vh - 116px); max-height: calc(100dvh - 116px);
+      display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 16px; color: var(--fg); background: var(--bg);
+      border: 2px solid var(--fg); border-radius: 18px 22px 16px 20px; }
+    #board-side .sheet-head h2 { font-size: 26px; }
+    #board-side .board-list { flex: 0 1 auto; }
+    #board-side .board-list li { padding: 7px 8px; }
+    #board-side > .btn { flex: none; }
+  }
   .start-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
   .board-me { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
   .board-me:empty { display: none; }
@@ -375,6 +388,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 </header>
 
 <main id="feed" aria-label="Articles"></main>
+
+<aside id="board-side" aria-labelledby="side-title">
+  <div class="sheet-head"><h2 id="side-title">Leaderboard</h2></div>
+  <div id="side-me" class="board-me"></div>
+  <ol id="side-list" class="board-list" aria-label="Top scrollers"></ol>
+  <button id="side-all" class="btn alt" type="button" aria-haspopup="dialog">See the full leaderboard</button>
+</aside>
 
 <div id="reader" role="dialog" aria-modal="true" aria-label="Article" hidden>
   <div class="bar">
@@ -1261,7 +1281,7 @@ async function rpc(fn, args, keepalive) {
 function addScrolls(n) {
   board.pending += n;
   store(PENDING_KEY, board.pending);
-  if (boardSheet.open) renderMe();
+  scoreChanged();
   if (!board.name) { maybeAskName(); return; }
   if (!board.timer) board.timer = setTimeout(flushScrolls, FLUSH_MS);
 }
@@ -1277,11 +1297,12 @@ async function flushScrolls(keepalive) {
     board.score = await rpc('add_scroll', { p_name: board.name, p_token: board.token, p_amount: amount }, keepalive === true);
     board.pending -= amount;
     store(PENDING_KEY, board.pending);
+    if (Date.now() - side.last > 10000) refreshSide();   // your row on the desktop board keeps up, without asking every 5 seconds
   } catch (e) {
     wait = RETRY_MS;           // kept, and tried again later
   }
   board.sending = false;
-  if (boardSheet.open) renderMe();
+  scoreChanged();
   if (board.pending > 0 && !board.timer) board.timer = setTimeout(flushScrolls, wait);
 }
 
@@ -1319,17 +1340,66 @@ function renderList(rows) {
     boardList.replaceChildren(el('li', { className: 'note', textContent: 'No scores yet. Start scrolling!' }));
     return;
   }
-  const mine = board.name.toLowerCase();
-  boardList.replaceChildren(...rows.map((row, k) => {
-    const me = mine && row.username.toLowerCase() === mine;
-    if (me) board.score = row.score;
-    const li = el('li', { className: me ? 'me' : '' },
-      el('span', { className: 'rank', textContent: k + 1 + '.' }),
-      el('span', { className: 'who', textContent: row.username + (me ? ' (you)' : '') }),
-      el('span', { className: 'pts', textContent: fmt(row.score) }));
-    return li;
-  }));
-  renderMe();
+  boardList.replaceChildren(...rows.map(boardRow));
+  scoreChanged();
+}
+
+function boardRow(row, k) {
+  const me = board.name && row.username.toLowerCase() === board.name.toLowerCase();
+  if (me) board.score = row.score;
+  return el('li', { className: me ? 'me' : '' },
+    el('span', { className: 'rank', textContent: k + 1 + '.' }),
+    el('span', { className: 'who', textContent: row.username + (me ? ' (you)' : '') }),
+    el('span', { className: 'pts', textContent: fmt(row.score) }));
+}
+
+/* Anything that changes your score calls this, so every place showing it stays in step. */
+function scoreChanged() {
+  if (boardSheet.open) renderMe();
+  renderSideMe();
+}
+
+/* ---------- the desktop side panel ---------- */
+const SIDE_SIZE = 15, SIDE_REFRESH_MS = 30000;
+const boardSide = $('board-side'), sideList = $('side-list'), sideMe = $('side-me');
+const wideScreen = window.matchMedia('(min-width: 1240px)');
+const side = { run: 0, timer: 0, last: 0 };
+
+function renderSideMe() {
+  if (!wideScreen.matches) return;
+  if (!online()) { sideMe.replaceChildren(); return; }
+  if (!board.name) {
+    sideMe.replaceChildren(el('p', { className: 'quiz-muted', textContent: 'Pick a name to get on the board.' }),
+      el('button', { className: 'link', type: 'button', textContent: 'Pick a name', onclick: () => openBoard() }));
+    return;
+  }
+  const total = board.score === null ? null : board.score + board.pending;
+  sideMe.replaceChildren(el('p', {}, 'You: ', el('strong', { textContent: board.name }),
+    total === null ? '' : ' · ' + fmt(total) + ' scrolls'));
+}
+
+async function refreshSide() {
+  clearTimeout(side.timer);
+  side.timer = 0;
+  if (!wideScreen.matches) return;
+  renderSideMe();
+  if (!online()) {
+    sideList.replaceChildren(el('li', { className: 'note', textContent: 'The leaderboard isn’t connected yet.' }));
+    return;
+  }
+  const run = ++side.run;
+  side.last = Date.now();
+  if (!sideList.children.length) sideList.replaceChildren(el('li', { className: 'note' }, el('div', { className: 'spinner', role: 'status', ariaLabel: 'Loading' })));
+  try {
+    const rows = await rpc('get_leaderboard', { p_limit: SIDE_SIZE });
+    if (run !== side.run) return;
+    sideList.replaceChildren(...(rows.length ? rows.map(boardRow) : [el('li', { className: 'note', textContent: 'No scores yet. Start scrolling!' })]));
+    renderSideMe();
+  } catch (e) {
+    if (run !== side.run) return;
+    if (!sideList.querySelector('.who')) sideList.replaceChildren(el('li', { className: 'note', textContent: 'Couldn’t load the leaderboard. Trying again soon.' }));
+  }
+  if (run === side.run && document.visibilityState === 'visible') side.timer = setTimeout(refreshSide, SIDE_REFRESH_MS);
 }
 
 async function loadBoard() {
@@ -1379,6 +1449,7 @@ nameForm.addEventListener('submit', async (event) => {
     renderMe();
     await flushScrolls();
     loadBoard();
+    refreshSide();
   } catch (e) {
     nameError.textContent = 'Couldn’t reach the leaderboard. Try again.';
   } finally {
@@ -1387,6 +1458,10 @@ nameForm.addEventListener('submit', async (event) => {
 });
 
 $('board').addEventListener('click', openBoard);
+$('side-all').addEventListener('click', openBoard);
+wideScreen.addEventListener('change', refreshSide);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshSide(); });
+refreshSide();
 $('board-close').addEventListener('click', () => boardSheet.close());
 boardSheet.addEventListener('click', (event) => { if (event.target === boardSheet) boardSheet.close(); });   // a tap outside
 boardSheet.addEventListener('close', () => { board.run++; });
@@ -1721,6 +1796,7 @@ async function startQuiz() {
     if (run !== quiz.run) return;
     quiz.id = started.quiz_id;
     board.score = started.score;
+    renderSideMe();
   } catch (e) {
     if (run !== quiz.run) return;
     renderQuizIntro(/not enough scrolls/.test(e.message)
@@ -1773,6 +1849,7 @@ async function finishQuiz() {
   renderQuizWait('Marking your answers…');
   try {
     board.score = await rpc('finish_quiz', { p_name: board.name, p_token: board.token, p_quiz: quiz.id, p_correct: quiz.correct });
+    refreshSide();
   } catch (e) {
     if (run !== quiz.run) return;
     quizBody.replaceChildren(el('p', { className: 'quiz-error', role: 'alert', textContent: 'Couldn’t reach the leaderboard to record your result.' }),
@@ -1795,7 +1872,7 @@ function quitQuiz() {
   quiz.run++;
   setPlaying(false);
   rpc('finish_quiz', { p_name: board.name, p_token: board.token, p_quiz: quiz.id, p_correct: 0 })   // quitting forfeits
-    .then((score) => { board.score = score; }, () => { /* the unfinished quiz simply expires */ });
+    .then((score) => { board.score = score; renderSideMe(); }, () => { /* the unfinished quiz simply expires */ });
   quizSheet.close();
 }
 
